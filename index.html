@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SkyWatch Swarm - 无人机集群专业观测系统</title>
+    <!-- 核心依赖 -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- 字体与图标 -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono&family=Noto+Serif+SC:wght@500&display=swap" rel="stylesheet">
+    
+    <style>
+        :root {
+            --claude-bg: #F9F9F8;
+            --claude-text: #1D1D1D;
+            --claude-accent: #D97706;
+            --sidebar-width: 280px;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, sans-serif;
+            background-color: var(--claude-bg);
+            color: var(--claude-text);
+            margin: 0;
+            overflow: hidden;
+        }
+
+        .font-serif { font-family: 'Noto Serif SC', serif; }
+        .font-mono { font-family: 'JetBrains Mono', monospace; }
+
+        /* Claude 风格卡片与阴影 */
+        .claude-card {
+            background: white;
+            border: 1px solid #E5E5E2;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.03);
+            border-radius: 16px;
+        }
+
+        /* 侧边栏样式 */
+        .sidebar-item {
+            transition: all 0.2s ease;
+            position: relative;
+        }
+        .sidebar-item.active {
+            background-color: #F0F0EE;
+            color: #000;
+            font-weight: 500;
+        }
+        .sidebar-item.active::before {
+            content: "";
+            position: absolute;
+            left: 0;
+            top: 20%;
+            height: 60%;
+            width: 4px;
+            background: var(--claude-accent);
+            border-radius: 0 4px 4px 0;
+        }
+
+        /* 视频 HUD 样式 */
+        .hud-overlay {
+            background: linear-gradient(to bottom, rgba(0,0,0,0.4) 0%, transparent 20%, transparent 80%, rgba(0,0,0,0.4) 100%);
+            pointer-events: none;
+        }
+        .scanline {
+            width: 100%;
+            height: 2px;
+            background: rgba(255, 255, 255, 0.1);
+            position: absolute;
+            animation: scan 4s linear infinite;
+        }
+        @keyframes scan {
+            from { top: 0; }
+            to { top: 100%; }
+        }
+
+        /* 地图容器 */
+        #map-container {
+            height: calc(100vh - 100px);
+            width: 100%;
+            border-radius: 16px;
+            z-index: 1;
+        }
+
+        /* 自定义滚动条 */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #E5E5E2; border-radius: 10px; }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <!-- 1. 开屏基础页面 (Landing Page) -->
+        <transition name="fade">
+            <div v-if="view === 'landing'" class="fixed inset-0 z-50 bg-[#F9F9F8] flex flex-col items-center justify-center p-6 text-center">
+                <div class="max-w-4xl space-y-8">
+                    <div class="inline-block px-4 py-1.5 mb-4 border border-orange-200 bg-orange-50 text-orange-800 text-xs font-medium rounded-full tracking-widest uppercase">
+                        Enterprise Monitoring Solution
+                    </div>
+                    <h1 class="text-7xl font-serif text-gray-900 tracking-tight leading-tight">
+                        SkyWatch <span class="text-orange-600">Swarm</span>
+                    </h1>
+                    <p class="text-xl text-gray-500 max-w-2xl mx-auto leading-relaxed">
+                        新一代无人机集群观测平台。集成实时地理围栏追踪、多链路 4K 视觉同步及动态场景 3D 重建引擎。
+                    </p>
+                    
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-8 py-12">
+                        <div class="p-8 claude-card hover:translate-y-[-4px] transition-transform">
+                            <div class="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl">🌍</div>
+                            <h3 class="text-lg font-semibold mb-2">全球巡航监控</h3>
+                            <p class="text-sm text-gray-500">毫秒级坐标回传，支持大规模集群在指定经纬度区域内自动巡航观测。</p>
+                        </div>
+                        <div class="p-8 claude-card hover:translate-y-[-4px] transition-transform">
+                            <div class="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl">📷</div>
+                            <h3 class="text-lg font-semibold mb-2">多机位同步</h3>
+                            <p class="text-sm text-gray-500">一键快速切换集群内任意节点视图，支持实时云台控制与视觉分析叠加。</p>
+                        </div>
+                        <div class="p-8 claude-card hover:translate-y-[-4px] transition-transform">
+                            <div class="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl">🧊</div>
+                            <h3 class="text-lg font-semibold mb-2">实时 3D 重建</h3>
+                            <p class="text-sm text-gray-500">利用 SLAM 算法与摄影测量技术，将视觉画面即时转化为 3D 点云场景。</p>
+                        </div>
+                    </div>
+
+                    <button @click="startSystem" class="group relative inline-flex items-center justify-center px-10 py-4 font-medium tracking-tighter text-white bg-gray-900 rounded-full group">
+                        <span class="absolute inset-0 w-full h-full mt-1 ml-1 transition-all duration-300 ease-in-out bg-orange-600 rounded-full group-hover:mt-0 group-hover:ml-0"></span>
+                        <span class="absolute inset-0 w-full h-full bg-gray-900 rounded-full "></span>
+                        <span class="relative text-lg">进入指挥控制台</span>
+                        <svg class="w-5 h-5 ml-2 transition-transform duration-300 group-hover:translate-x-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6"></path></svg>
+                    </button>
+                </div>
+                <div class="absolute bottom-10 text-gray-400 text-sm font-mono tracking-widest uppercase">
+                    System Version 1.1.0-Stable / Latency: 24ms
+                </div>
+            </div>
+        </transition>
+
+        <!-- 2. 主指挥控制台 -->
+        <div v-if="view === 'dashboard'" class="flex h-screen overflow-hidden">
+            <!-- 侧边导航栏 -->
+            <aside class="w-[280px] bg-white border-r border-[#E5E5E2] flex flex-col overflow-hidden">
+                <div class="p-8">
+                    <div class="flex items-center space-x-3 mb-10">
+                        <div class="w-8 h-8 bg-orange-600 rounded-lg flex items-center justify-center text-white font-bold">S</div>
+                        <span class="text-xl font-serif font-bold tracking-tight">SkyWatch</span>
+                    </div>
+                    
+                    <nav class="space-y-1.5">
+                        <p class="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-4 ml-4">Command Center</p>
+                        <button @click="currentTab = 'map'" :class="{active: currentTab === 'map'}" class="sidebar-item w-full flex items-center px-4 py-3 rounded-xl text-gray-600 hover:text-black">
+                            <span class="mr-3 text-lg">🛰️</span> 实时地图监控
+                        </button>
+                        <button @click="currentTab = 'vision'" :class="{active: currentTab === 'vision'}" class="sidebar-item w-full flex items-center px-4 py-3 rounded-xl text-gray-600 hover:text-black">
+                            <span class="mr-3 text-lg">📷</span> 集群多维视角
+                        </button>
+                        <button @click="currentTab = 'modeling'" :class="{active: currentTab === 'modeling'}" class="sidebar-item w-full flex items-center px-4 py-3 rounded-xl text-gray-600 hover:text-black">
+                            <span class="mr-3 text-lg">📦</span> 动态环境建模
+                        </button>
+                    </nav>
+                </div>
+
+                <div class="mt-auto p-6 border-t border-gray-100 bg-gray-50">
+                    <div class="claude-card p-4 bg-white">
+                        <p class="text-[10px] text-gray-400 uppercase mb-2">Swarm Status</p>
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-sm font-medium">活动节点</span>
+                            <span class="text-sm font-mono">08 / 08</span>
+                        </div>
+                        <div class="w-full bg-gray-100 h-1.5 rounded-full overflow-hidden">
+                            <div class="bg-green-500 h-full w-[100%]"></div>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- 右侧主内容区域 -->
+            <main class="flex-1 flex flex-col relative bg-[#F9F9F8]">
+                <!-- 顶部状态条 -->
+                <header class="h-16 border-b border-gray-200 bg-white/80 backdrop-blur-md flex items-center justify-between px-8 z-10">
+                    <div class="flex items-center space-x-6 text-sm">
+                        <div class="flex items-center"><span class="w-2 h-2 bg-green-500 rounded-full mr-2"></span> 系统就绪</div>
+                        <div class="text-gray-400">|</div>
+                        <div class="font-mono text-gray-500">LAT: 39.9042° N  /  LNG: 116.4074° E</div>
+                    </div>
+                    <div class="flex items-center space-x-4">
+                        <button class="text-xs font-mono bg-gray-100 px-3 py-1.5 rounded hover:bg-gray-200 transition">EXPORT DATA</button>
+                        <div class="w-8 h-8 rounded-full bg-orange-100 border border-orange-200 flex items-center justify-center text-xs text-orange-700 font-bold">JD</div>
+                    </div>
+                </header>
+
+                <!-- 模块内容展示区 -->
+                <div class="flex-1 p-8 overflow-hidden relative">
+                    
+                    <!-- 功能模块 1: 地图巡航 -->
+                    <div v-show="currentTab === 'map'" class="h-full flex flex-col space-y-4">
+                        <div class="flex justify-between items-center">
+                            <div>
+                                <h2 class="text-2xl font-serif">集群实时位置监控</h2>
+                                <p class="text-gray-500 text-sm italic">正在实时同步全球 5 架无人机巡航坐标</p>
+                            </div>
+                        </div>
+                        <div id="map-container" class="claude-card relative">
+                            <!-- 地图覆盖层 -->
+                            <div class="absolute top-4 right-4 z-[1000] space-y-2">
+                                <div class="bg-white/90 backdrop-blur p-3 rounded-lg border border-gray-200 shadow-sm text-xs font-mono">
+                                    <div class="font-bold border-b pb-1 mb-2 tracking-widest uppercase">Telemetry</div>
+                                    <div v-for="d in drones" :key="d.id" class="flex justify-between space-x-8 py-0.5">
+                                        <span class="text-gray-400">D-{{d.id}}</span>
+                                        <span>{{d.alt}}m</span>
+                                        <span :class="d.battery < 20 ? 'text-red-500':'text-green-600'">{{Math.floor(d.battery)}}%</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 功能模块 2: 摄像头切换 -->
+                    <div v-show="currentTab === 'vision'" class="h-full flex flex-col">
+                        <h2 class="text-2xl font-serif mb-6">无人机多机位视觉系统</h2>
+                        <div class="flex-1 grid grid-cols-4 gap-6 min-h-0">
+                            <!-- 主视窗 -->
+                            <div class="col-span-3 claude-card bg-black relative overflow-hidden group">
+                                <div class="scanline"></div>
+                                <!-- HUD Overlay -->
+                                <div class="absolute inset-0 hud-overlay z-10 p-8 flex flex-col justify-between font-mono text-[#00FF41]/80 text-xs">
+                                    <div class="flex justify-between items-start">
+                                        <div class="border-l-2 border-t-2 border-[#00FF41]/40 w-16 h-16 p-2">
+                                            REC ● LIVE<br>NODE: 00{{activeDroneId}}<br>RES: 3840x2160
+                                        </div>
+                                        <div class="text-right border-r-2 border-t-2 border-[#00FF41]/40 w-16 h-16 p-2">
+                                            ALT: 124.5m<br>SPD: 12.4m/s<br>V_STB: ACTIVE
+                                        </div>
+                                    </div>
+                                    <div class="flex justify-center">
+                                        <div class="w-48 h-48 border border-[#00FF41]/20 rounded-full flex items-center justify-center">
+                                            <div class="w-1 h-12 bg-[#00FF41]/40 absolute"></div>
+                                            <div class="w-12 h-1 bg-[#00FF41]/40 absolute"></div>
+                                        </div>
+                                    </div>
+                                    <div class="flex justify-between items-end">
+                                        <div class="border-l-2 border-b-2 border-[#00FF41]/40 w-16 h-16 p-2 flex items-end">
+                                            LAT: 39.904<br>LNG: 116.407
+                                        </div>
+                                        <div class="text-center font-bold text-lg tracking-[0.5em]">
+                                            SKYWATCH_OPTIMUS_PRIME_LINK
+                                        </div>
+                                        <div class="text-right border-r-2 border-b-2 border-[#00FF41]/40 w-16 h-16 p-2 flex items-end justify-end">
+                                            ANG: 12.0°<br>BIT: 45Mbps
+                                        </div>
+                                    </div>
+                                </div>
+                                <!-- 模拟视频背景 -->
+                                <div class="absolute inset-0 flex items-center justify-center">
+                                    <div class="text-center">
+                                        <p class="text-white/20 text-5xl font-bold italic tracking-tighter">VISION FEED NODE_{{activeDroneId}}</p>
+                                        <p class="text-white/10 mt-2 font-mono">WAITING FOR HANDSHAKE...</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <!-- 机位列表 -->
+                            <div class="col-span-1 space-y-4 overflow-y-auto pr-2">
+                                <div v-for="d in drones" :key="d.id" 
+                                     @click="activeDroneId = d.id"
+                                     :class="activeDroneId === d.id ? 'border-orange-500 ring-1 ring-orange-500' : 'hover:bg-gray-50'"
+                                     class="claude-card p-4 cursor-pointer transition-all">
+                                    <div class="flex items-center justify-between mb-3">
+                                        <span class="text-xs font-mono font-bold">DRONE-00{{d.id}}</span>
+                                        <span class="w-2 h-2 bg-green-500 rounded-full"></span>
+                                    </div>
+                                    <div class="bg-gray-200 aspect-video rounded-lg mb-2 overflow-hidden flex items-center justify-center text-[10px] text-gray-400 font-mono">
+                                        THUMBNAIL_FEED
+                                    </div>
+                                    <div class="flex justify-between text-[10px] font-mono text-gray-400 uppercase">
+                                        <span>Signal: Strong</span>
+                                        <span>98.2% Sync</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 功能模块 3: 3D 建模 -->
+                    <div v-show="currentTab === 'modeling'" class="h-full flex flex-col">
+                        <div class="flex justify-between items-end mb-6">
+                            <div>
+                                <h2 class="text-2xl font-serif tracking-tight">3D 场景动态重建</h2>
+                                <p class="text-gray-500 text-sm">基于机载 Lidar 与摄影测量数据的实时点云合成</p>
+                            </div>
+                            <div class="flex space-x-8 font-mono">
+                                <div class="text-right">
+                                    <p class="text-[10px] text-gray-400 uppercase">Points Cloud</p>
+                                    <p class="text-lg font-semibold text-orange-600">2,480,124</p>
+                                </div>
+                                <div class="text-right border-l border-gray-200 pl-8">
+                                    <p class="text-[10px] text-gray-400 uppercase">Inference Time</p>
+                                    <p class="text-lg font-semibold text-green-600">32ms</p>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="three-canvas-container" class="flex-1 claude-card bg-[#111] overflow-hidden relative">
+                            <div class="absolute bottom-6 left-6 z-10 text-white/40 text-[10px] font-mono">
+                                VIEW_MODE: POINT_CLOUD / SHADED<br>
+                                ROTATION: AUTO_ORBIT<br>
+                                ZOOM: MOUSE_WHEEL
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <script>
+        const { createApp, ref, onMounted, watch, nextTick } = Vue;
+
+        createApp({
+            setup() {
+                const view = ref('landing'); // 'landing' or 'dashboard'
+                const currentTab = ref('map');
+                const activeDroneId = ref(1);
+                
+                // 模拟无人机数据
+                const drones = ref([
+                    {id: 1, lat: 39.9042, lng: 116.4074, alt: 120, battery: 85},
+                    {id: 2, lat: 39.9052, lng: 116.4084, alt: 115, battery: 72},
+                    {id: 3, lat: 39.9032, lng: 116.4064, alt: 130, battery: 90},
+                    {id: 4, lat: 39.9062, lng: 116.4094, alt: 105, battery: 65},
+                    {id: 5, lat: 39.9022, lng: 116.4054, alt: 140, battery: 88},
+                ]);
+
+                // 启动系统并进入控制台
+                const startSystem = () => {
+                    view.value = 'dashboard';
+                    nextTick(() => {
+                        initMap();
+                    });
+                };
+
+                // --- 模块 1: Leaflet 地图初始化 ---
+                let map, droneMarkers = [];
+                const initMap = () => {
+                    if (map) return;
+                    // 使用轻量级高对比度地图底图
+                    map = L.map('map-container', { zoomControl: false }).setView([39.9042, 116.4074], 15);
+                    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+                        attribution: '©OpenStreetMap'
+                    }).addTo(map);
+
+                    // 定时更新坐标 (模拟后端回传)
+                    setInterval(() => {
+                        drones.value.forEach(d => {
+                            d.lat += (Math.random() - 0.5) * 0.001;
+                            d.lng += (Math.random() - 0.5) * 0.001;
+                            d.battery -= Math.random() * 0.05;
+                        });
+                        updateMapMarkers();
+                    }, 2000);
+                };
+
+                const updateMapMarkers = () => {
+                    droneMarkers.forEach(m => map.removeLayer(m));
+                    droneMarkers = [];
+                    drones.value.forEach(d => {
+                        const marker = L.circleMarker([d.lat, d.lng], {
+                            radius: 8,
+                            fillColor: d.id === activeDroneId.value ? "#EA580C" : "#1D1D1D",
+                            color: "#fff",
+                            weight: 2,
+                            fillOpacity: 0.9
+                        }).addTo(map).bindPopup(`Drone #00${d.id}`);
+                        droneMarkers.push(marker);
+                    });
+                };
+
+                // --- 模块 3: Three.js 3D 建模渲染 ---
+                let scene, camera, renderer, animationId;
+                const initThree = () => {
+                    const container = document.getElementById('three-canvas-container');
+                    if (!container || scene) return;
+
+                    scene = new THREE.Scene();
+                    camera = new THREE.PerspectiveCamera(75, container.clientWidth / container.clientHeight, 0.1, 1000);
+                    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+                    renderer.setSize(container.clientWidth, container.clientHeight);
+                    container.appendChild(renderer.domElement);
+
+                    // 创建一个复杂的点云模拟建模效果
+                    const pointsGeometry = new THREE.BufferGeometry();
+                    const count = 25000;
+                    const positions = new Float32Array(count * 3);
+                    const colors = new Float32Array(count * 3);
+
+                    for (let i = 0; i < count; i++) {
+                        // 模拟建筑和地形点云
+                        positions[i * 3] = (Math.random() - 0.5) * 15;
+                        positions[i * 3 + 1] = Math.random() * 5 * Math.sin(positions[i * 3]); 
+                        positions[i * 3 + 2] = (Math.random() - 0.5) * 15;
+
+                        colors[i * 3] = 0.8 + Math.random() * 0.2; // R
+                        colors[i * 3 + 1] = 0.4 + Math.random() * 0.2; // G
+                        colors[i * 3 + 2] = 0.1; // B
+                    }
+
+                    pointsGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                    pointsGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+                    const pointsMaterial = new THREE.PointsMaterial({ size: 0.05, vertexColors: true });
+                    const pointCloud = new THREE.Points(pointsGeometry, pointsMaterial);
+                    scene.add(pointCloud);
+
+                    // 辅助网格
+                    const gridHelper = new THREE.GridHelper(20, 20, 0x333333, 0x222222);
+                    scene.add(gridHelper);
+
+                    camera.position.set(10, 8, 10);
+                    camera.lookAt(0, 0, 0);
+
+                    const animate = () => {
+                        animationId = requestAnimationFrame(animate);
+                        pointCloud.rotation.y += 0.001;
+                        renderer.render(scene, camera);
+                    };
+                    animate();
+                };
+
+                // 监听 Tab 切换
+                watch(currentTab, (newTab) => {
+                    if (newTab === 'modeling') {
+                        nextTick(() => initThree());
+                    } else if (animationId) {
+                        cancelAnimationFrame(animationId);
+                        scene = null; // 重置以便下次重新渲染
+                    }
+                    if (newTab === 'map') {
+                        nextTick(() => { if(map) map.invalidateSize() });
+                    }
+                });
+
+                return {
+                    view, currentTab, activeDroneId, drones, startSystem
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
